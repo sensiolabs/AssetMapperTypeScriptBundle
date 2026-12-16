@@ -178,8 +178,26 @@ directory is meant to be regenerated rather than committed.
 .. note::
 
     The ``paths`` option is not merged by ``extends``: if your ``tsconfig.json``
-    defines its own ``paths``, copy the generated entries into it. Likewise, a
-    ``baseUrl`` option changes how the generated relative paths are resolved.
+    defines its own ``paths``, copy the generated entries into it. They are
+    relative to the generated file, so rebase them on the directory of your
+    ``tsconfig.json``, or on its ``baseUrl`` when it sets one. For instance, the
+    generated entry ``"./node_modules/@hotwired/stimulus/dist/types/index.d.ts"``
+    becomes, in a ``tsconfig.json`` at the root of the project:
+
+    .. code-block:: json
+
+        {
+            "compilerOptions": {
+                "paths": {
+                    "@app/*": ["./assets/*"],
+                    "@hotwired/stimulus": ["./var/typescript-types/node_modules/@hotwired/stimulus/dist/types/index.d.ts"]
+                }
+            }
+        }
+
+    or ``"../var/typescript-types/node_modules/…"`` with ``"baseUrl": "./assets"``.
+    The command does not update copied entries: compare them with the generated
+    file after each run.
 
     For a package with no declaration files at all, declare the module in a
     local ``.d.ts`` file, e.g. ``declare module 'some-package';``.

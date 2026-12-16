@@ -7,6 +7,7 @@ use Sensiolabs\TypeScriptBundle\Types\TypeDefinitionsInstaller;
 use Symfony\Component\AssetMapper\ImportMap\ImportMapConfigReader;
 use Symfony\Component\AssetMapper\ImportMap\ImportMapEntry;
 use Symfony\Component\AssetMapper\ImportMap\ImportMapType;
+use Symfony\Component\Filesystem\Exception\IOException;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -206,6 +207,59 @@ class TypeDefinitionsInstallerTest extends TestCase
         $this->assertFileExists($this->typesDir.'/node_modules/left-pad/index.d.ts');
         $this->assertSame($tsConfig, file_get_contents($this->typesDir.'/'.TypeDefinitionsInstaller::TSCONFIG_FILENAME));
         $this->assertDirectoryDoesNotExist($this->typesDir.'/node_modules.tmp');
+    }
+
+    public function testRestoresPreviousDeclarationFilesWhenTheTsConfigCannotBeWritten(): void
+    {
+        $this->createInstaller([
+            'https://data.jsdelivr.com/v1/packages/npm/left-pad@1.3.0?structure=flat' => ['files' => [
+                ['name' => '/package.json'],
+                ['name' => '/index.d.ts'],
+            ]],
+            'https://cdn.jsdelivr.net/npm/left-pad@1.3.0/package.json' => ['types' => 'index.d.ts'],
+            'https://cdn.jsdelivr.net/npm/left-pad@1.3.0/index.d.ts' => 'export default function leftPad(): string;',
+        ])->install([$this->createRemoteEntry('left-pad', '1.3.0')]);
+
+        // A non-empty directory in place of the tsconfig file makes moving it in fail
+        $tsConfigPath = $this->typesDir.'/'.TypeDefinitionsInstaller::TSCONFIG_FILENAME;
+        $filesystem = new Filesystem();
+        $filesystem->remove($tsConfigPath);
+        $filesystem->dumpFile($tsConfigPath.'/locked', '');
+
+        try {
+            $this->createInstaller([
+                'https://data.jsdelivr.com/v1/packages/npm/right-pad@1.0.0?structure=flat' => ['files' => [
+                    ['name' => '/package.json'],
+                    ['name' => '/index.d.ts'],
+                ]],
+                'https://cdn.jsdelivr.net/npm/right-pad@1.0.0/package.json' => ['types' => 'index.d.ts'],
+                'https://cdn.jsdelivr.net/npm/right-pad@1.0.0/index.d.ts' => 'export default function rightPad(): string;',
+            ])->install([$this->createRemoteEntry('right-pad', '1.0.0')]);
+            $this->fail('The installation should have failed.');
+        } catch (IOException) {
+        }
+
+        $this->assertFileExists($this->typesDir.'/node_modules/left-pad/index.d.ts');
+        $this->assertFileDoesNotExist($this->typesDir.'/node_modules/right-pad/index.d.ts');
+        $this->assertDirectoryDoesNotExist($this->typesDir.'/node_modules.tmp');
+        $this->assertDirectoryDoesNotExist($this->typesDir.'/node_modules.old');
+    }
+
+    public function testRefusesTwoPinnedVersionsOfTheSamePackage(): void
+    {
+        $installer = $this->createInstaller([]);
+
+        try {
+            $installer->install([
+                ImportMapEntry::createRemote('pkg-old', ImportMapType::JS, '/path', '1.0.0', 'pkg', false),
+                ImportMapEntry::createRemote('pkg-new', ImportMapType::JS, '/path', '2.0.0', 'pkg', false),
+            ]);
+            $this->fail('The installation should have been refused.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('Cannot install the declaration files of "pkg": "pkg-old" pins 1.0.0 and "pkg-new" pins 2.0.0. This command supports one directly pinned version per package.', $e->getMessage());
+        }
+
+        $this->assertSame([], $this->requestedUrls);
     }
 
     public function testRefusesToReplaceANodeModulesDirectoryItDidNotGenerate(): void
